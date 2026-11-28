@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DERIV STEP COMPANION 0.2.0</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--line:#263650;--muted:#91a4be;--cyan:#51d6d0;--red:#ff7777;--green:#63d69b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#e7eef9;font:15px system-ui}header{padding:22px 4vw;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font-size:21px;margin:0}small,.muted{color:var(--muted)}main{max-width:1400px;margin:auto;padding:22px 4vw}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}.value{font-size:23px;font-weight:700}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:14px 0}button,select,input{background:#1a2941;color:#e7eef9;border:1px solid var(--line);border-radius:8px;padding:10px}button{cursor:pointer}button.primary{background:#145b68;border-color:#278a98}#chart{height:430px}.status{padding:5px 9px;border-radius:20px;background:#342b14;color:#ffd36e}.ok{background:#123c31;color:var(--green)}table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:9px;border-bottom:1px solid var(--line)}.scroll{overflow:auto}pre{white-space:pre-wrap;word-break:break-word;color:#b7c8dd}
+</style></head>
+<body>
+<header><div><h1>DERIV STEP COMPANION <small>v0.2.0</small></h1><small>READ_ONLY / RESEARCH_ONLY · Sin ejecución de órdenes</small></div><div id="health" class="status">Comprobando API…</div></header>
+<main>
+<div class="row"><label>Símbolo <select id="symbol"><option value="">Cargando…</option></select></label><label>Temporalidad <select id="tf"><option>D1</option><option>H4</option><option>H1</option><option>M15</option><option>M5</option><option>M1</option></select></label><button class="primary" id="load">Actualizar análisis</button><button id="mtf">Auditoría MTF</button></div>
+<section class="grid">
+<div class="card"><small>Precio de cierre</small><div class="value" id="price">—</div></div>
+<div class="card"><small>Tendencia</small><div class="value" id="trend">—</div></div>
+<div class="card"><small>RSI Wilder 14</small><div class="value" id="rsi">—</div></div>
+<div class="card"><small>ADX 14</small><div class="value" id="adx">—</div></div>
+<div class="card"><small>Frescura</small><div class="value" id="fresh">—</div></div>
+<div class="card"><small>Veredicto</small><div class="value">NO_TRADE</div></div>
+</section>
+<div class="card" style="margin-top:14px"><h3>OHLC · EMA</h3><div id="chart"></div></div>
+<div class="card" style="margin-top:14px"><h3>Auditoría multitemporal</h3><div class="scroll"><table><thead><tr><th>TF</th><th>Velas</th><th>Cierre</th><th>Tendencia</th><th>Edad (s)</th><th>Estado</th></tr></thead><tbody id="mtfbody"><tr><td colspan="6">Pulsa Auditoría MTF</td></tr></tbody></table></div></div>
+<div class="grid" style="margin-top:14px"><div class="card"><h3>OCR · Imágenes</h3><input id="images" type="file" accept="image/*" multiple><div class="row"><button id="ocr">Extraer imágenes</button></div><pre id="ocrout"></pre></div><div class="card"><h3>Backtest exploratorio</h3><button id="backtest">Ejecutar EMA20/50</button><pre id="btout"></pre></div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let symbols=[];
+async function api(path,opts){const r=await fetch(path,opts);const j=await r.json();if(!r.ok)throw Error(j.detail||r.statusText);return j}
+function showError(e){alert(e.message)}
+async function init(){try{let h=await api('/api/health');$('health').textContent=h.status+' · '+(h.websocket_connected?'WebSocket conectado':'WebSocket aún no conectado');$('health').className='status ok';let s=await api('/api/symbols');symbols=s.symbols;$('symbol').innerHTML=symbols.map(x=>'<option value="'+x.symbol+'">'+x.name+' ('+x.symbol+')</option>').join('');if(symbols.length)load()}catch(e){$('health').textContent='API Deriv: '+e.message}}
+async function load(){try{let s=$('symbol').value,tf=$('tf').value;if(!s)return;let d=await api('/api/candles/'+encodeURIComponent(s)+'/'+tf+'?count=500');let a=d.analysis.indicators||{};$('price').textContent=d.candles.at(-1)?.close??'—';$('trend').textContent=d.analysis.trend||d.analysis.status;$('rsi').textContent=a.rsi14_wilder?.toFixed(2)??'—';$('adx').textContent=a.adx14?.toFixed(2)??'—';$('fresh').textContent=d.freshness.fresh?'FRESH':'STALE';const c=d.candles;Plotly.react('chart',[{x:c.map(x=>new Date(x.epoch*1000)),open:c.map(x=>x.open),high:c.map(x=>x.high),low:c.map(x=>x.low),close:c.map(x=>x.close),type:'candlestick',name:tf}],{paper_bgcolor:'#111a2b',plot_bgcolor:'#111a2b',font:{color:'#e7eef9'},margin:{t:20,r:20,b:40,l:45}})}catch(e){showError(e)}}
+async function mtf(){try{let d=await api('/api/mtf/'+encodeURIComponent($('symbol').value)+'?count=500');$('mtfbody').innerHTML=Object.entries(d.timeframes).map(([tf,x])=>'<tr><td>'+tf+'</td><td>'+x.count+'</td><td>'+((x.latest||{}).close??'—')+'</td><td>'+((x.analysis||{}).trend||(x.analysis||{}).status)+'</td><td>'+x.freshness.age_seconds+'</td><td>'+(x.freshness.fresh?'FRESH':'STALE')+'</td></tr>').join('');if(d.errors.length)$('mtfbody').innerHTML+='<tr><td colspan="6">'+JSON.stringify(d.errors)+'</td></tr>'}catch(e){showError(e)}}
+$('load').onclick=load;$('mtf').onclick=mtf;$('backtest').onclick=async()=>{try{$('btout').textContent=JSON.stringify(await api('/api/backtest/'+encodeURIComponent($('symbol').value)+'/'+$('tf').value+'?count=1000'),null,2)}catch(e){$('btout').textContent=e.message}};
+$('ocr').onclick=async()=>{const f=[...$('images').files];if(!f.length)return;$('ocrout').textContent='Procesando…';let fd=new FormData();f.forEach(x=>fd.append('files',x));try{$('ocrout').textContent=JSON.stringify(await api('/api/visual/extract-batch',{method:'POST',body:fd}),null,2)}catch(e){$('ocrout').textContent=e.message}};
+init();
+</script></body></html>

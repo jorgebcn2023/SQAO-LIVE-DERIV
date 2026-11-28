@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: deriv-step-companion
+    runtime: python
+    plan: free
+    region: frankfurt
+    rootDir: DERIV-STEP-COMPANION
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DERIV_APP_ID
+        value: "1089"
