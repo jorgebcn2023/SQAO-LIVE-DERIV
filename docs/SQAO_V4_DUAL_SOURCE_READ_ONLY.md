@@ -2,13 +2,14 @@
 
 ## Status
 
-This branch is an integration candidate, not a production release. It closes a symbol-selection safety gap and adds regression tests. It does **not** claim that the local Render OHLC cache is already the primary source or that a source failover has been deployed.
+This branch is an integration candidate, not a production release. It closes a symbol-selection safety gap, adds six-timeframe local OHLC validation, and adds regression tests. It does **not** claim that the local Render OHLC cache is already the primary source or that a source failover has been deployed.
 
 ## Current verified repository behavior
 
 - `API/app.py` exposes GET-only market-data routes and resolves Step Index symbols against Deriv active symbols.
 - `GET /market/ohlc` currently requests completed candles directly from Deriv's public WebSocket.
-- The background `CONNECTOR/deriv_live.py` also connects to Deriv's public WebSocket, seeds closed OHLC CSV files and maintains tick-derived candles.
+- The background `CONNECTOR/deriv_live.py` also connects to Deriv's public WebSocket, seeds closed OHLC CSV files and maintains tick-derived candles for D1/H4/H1/M15/M5/M1.
+- The background analysis loader now retains validated D1 candles as context alongside H4/H1/M15/M5/M1. The canonical v2.3 trigger still consumes its five supported frames (H4/H1/M15/M5/M1); D1 is not falsely passed into that detector.
 - `GET /health` reports the local connector task and per-timeframe CSV freshness.
 - These are two access paths to Deriv data, not yet two independent market-data providers. The local CSV cache is not currently selected as the primary response source by `GET /market/ohlc`.
 
@@ -23,7 +24,7 @@ The new behavior:
 4. Raises an explicit ambiguity error when zero or multiple matches remain.
 5. Never silently selects the first candidate.
 
-Regression coverage is in `CONNECTOR/test_step_index_symbol_resolution.py`, and the test is added to the GitHub Actions test workflow.
+Regression coverage is in `CONNECTOR/test_step_index_symbol_resolution.py` and `CONNECTOR/test_mtf_frame_integrity.py`. Both test suites are added to the GitHub Actions workflow. The six-timeframe loader rejects forming/future candles, non-finite values and invalid OHLC geometry, and prevents duplicate epochs from silently overwriting a previously accepted candle.
 
 ## Required V4 dual-source design
 
