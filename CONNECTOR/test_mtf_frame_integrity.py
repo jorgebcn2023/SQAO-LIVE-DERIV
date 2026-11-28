@@ -53,7 +53,7 @@ class SixTimeframeFrameIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             now = 2_000_000_000
-            epoch = now - 120
+            epoch = now - 2 * 86400
             self.write_rows(root, "D1", [
                 [epoch, 100, 102, 99, 101, "D1"],
                 [epoch, 100, 110, 98, 109, "D1"],
