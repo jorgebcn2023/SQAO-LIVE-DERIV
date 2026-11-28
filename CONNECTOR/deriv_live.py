@@ -12,6 +12,7 @@ import asyncio
 import json
 import math
 import os
+import random
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -237,19 +238,31 @@ def run_analysis(output: Path, next_open=None):
         print(f"ANALYSIS_ERROR: {exc}", flush=True)
 
 
+async def deriv_application_keepalive(ws, interval: int = 30):
+    """Send Deriv's application-level ping to prevent idle session closure."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await ws.send(json.dumps({"ping": 1}))
+            print("DERIV_KEEPALIVE_SENT interval_seconds=30", flush=True)
+        except Exception as exc:
+            print(f"DERIV_KEEPALIVE_ERROR: {exc}", flush=True)
+            return
+
+
 async def run():
     symbol = os.getenv("DERIV_SYMBOL", "AUTO")
     output = Path(os.getenv("SQAO_DATA_DIR", "DATA"))
     output.mkdir(parents=True, exist_ok=True)
     history_count = int(os.getenv("SQAO_HISTORY_CANDLES", "500"))
-    delay = 1
+    reconnect_delay = 1
 
     while True:
         try:
             # Reset the aggregator after reconnect so candles from a previous
             # socket session cannot be emitted into the new session.
             aggregator = CandleAggregator()
-            async with websockets.connect(PUBLIC_WS, ping_interval=20, ping_timeout=20) as ws:
+            async with websockets.connect(PUBLIC_WS, ping_interval=20, ping_timeout=20, close_timeout=10) as ws:
                 if symbol.upper() == "AUTO":
                     symbol = await autodetect_symbol(ws)
                     print(f"AUTO_SYMBOL={symbol}", flush=True)
@@ -263,9 +276,10 @@ async def run():
 
                 await ws.send(json.dumps({"ticks": symbol, "subscribe": 1, "req_id": 1}))
                 print(f"CONNECTED symbol={symbol}", flush=True)
-                delay = 1
-
-                async for raw in ws:
+                session_started = asyncio.get_running_loop().time()
+                keepalive_task = asyncio.create_task(deriv_application_keepalive(ws, interval=30))
+                try:
+                    async for raw in ws:
                     msg = json.loads(raw)
                     if msg.get("error"):
                         error = msg["error"]
@@ -298,17 +312,27 @@ async def run():
                             next_open = {"epoch": current_m1.timestamp, "open": current_m1.open}
                         run_analysis(output, next_open=next_open)
 
-                    print(
-                        datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(),
-                        price,
-                        flush=True,
-                    )
+                        print(
+                            datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(),
+                            price,
+                            flush=True,
+                        )
+                finally:
+                    keepalive_task.cancel()
+                    await asyncio.gather(keepalive_task, return_exceptions=True)
+                    session_seconds = asyncio.get_running_loop().time() - session_started
+                    print(f"DERIV_SESSION_CLOSED duration_seconds={session_seconds:.1f}", flush=True)
+                    if session_seconds >= 300:
+                        reconnect_delay = 1
+                raise ConnectionError("Deriv WebSocket stream ended")
         except KeyboardInterrupt:
             return
         except Exception as exc:
-            print(f"CONNECTOR_ERROR: {exc}; reconnecting in {delay}s", flush=True)
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, 30)
+            jitter = random.uniform(0, min(1.0, reconnect_delay * 0.2))
+            wait_seconds = reconnect_delay + jitter
+            print(f"CONNECTOR_ERROR: {exc}; reconnecting_in={wait_seconds:.1f}s", flush=True)
+            await asyncio.sleep(wait_seconds)
+            reconnect_delay = min(reconnect_delay * 2, 60)
 
 
 if __name__ == "__main__":
