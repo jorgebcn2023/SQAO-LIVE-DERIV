@@ -51,14 +51,18 @@ jobs:
                       if msg.get('req_id') == 1001 or msg.get('msg_type') == 'active_symbols':
                           break
 
-                  steps = []
+                  candidates = {}
                   for item in msg.get('active_symbols', []):
                       name = str(item.get('underlying_symbol_name', item.get('display_name', '')))
-                      symbol = str(item.get('underlying_symbol', item.get('symbol', '')))
+                      symbol = str(item.get('underlying_symbol', item.get('symbol', ''))).strip()
                       if symbol and 'step index' in f'{name} {symbol}'.lower():
-                          steps.append((name, symbol))
-                  if not steps:
-                      raise RuntimeError('No Step Index symbol returned by Deriv')
+                          candidates.setdefault(symbol.casefold(), (name, symbol))
+                  steps = list(candidates.values())
+                  if len(steps) != 1:
+                      raise RuntimeError(
+                          'Expected exactly one active Step Index symbol; '
+                          f'found {[(name, symbol) for name, symbol in steps]}'
+                      )
 
                   name, symbol = steps[0]
                   await ws.send(json.dumps({'ticks': symbol, 'subscribe': 1, 'req_id': 2000}))
