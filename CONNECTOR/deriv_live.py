@@ -1,7 +1,7 @@
 """READ-ONLY Deriv market-data connector for SQAO.
 
 Autodetects a Step Index, seeds completed M1/M5/M15/H1/D1 candles,
-streams ticks, maintains all five live timeframes, and writes a fresh
+streams ticks, maintains all six live timeframes, and writes a fresh
 analysis snapshot after each completed M1 candle.
 
 No trading/account calls are present.
@@ -270,7 +270,7 @@ def run_analysis(output: Path, next_open=None):
             "paper_only": True,
             "execution_eligible": False,
             "decision": "NO_TRADE",
-            "context_timeframes": list(granularity for granularity in ("D1", "H4", "H1", "M15", "M5", "M1")),
+            "context_timeframes": ["D1", "H4", "H1", "M15", "M5", "M1"],
             "context_data_counts": context_data_counts,
             "context_required_count": required_context,
             "context_complete": context_complete,
