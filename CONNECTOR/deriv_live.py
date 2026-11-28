@@ -295,7 +295,7 @@ async def run():
                                 "timestamp": epoch,
                                 "price": price,
                                 "symbol": symbol,
-                            }) + "\\n")
+                            }) + "\n")
 
                         emitted = aggregator.update(epoch, price)
                         for candle in emitted:
@@ -303,7 +303,7 @@ async def run():
                             with path.open("a", encoding="utf-8") as f:
                                 f.write(
                                     f"{candle.timestamp},{candle.open},{candle.high},"
-                                    f"{candle.low},{candle.close},{candle.timeframe}\\n"
+                                    f"{candle.low},{candle.close},{candle.timeframe}\n"
                                 )
 
                         # Persist all timeframe closes before running analysis.
