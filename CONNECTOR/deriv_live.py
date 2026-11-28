@@ -95,14 +95,36 @@ async def autodetect_symbol(ws):
         text = f"{name} {symbol}".lower()
         if "step index" in text:
             candidates.append((name, symbol))
+    # Deduplicate provider rows by exact symbol identifier before resolving.
+    unique = {}
+    for name, symbol in candidates:
+        symbol = str(symbol).strip()
+        if symbol:
+            unique.setdefault(symbol.casefold(), (str(name), symbol))
+    candidates = list(unique.values())
     if not candidates:
         raise RuntimeError("No active Step Index symbol found")
 
-    preferred = os.getenv("DERIV_STEP_NAME", "").strip().lower()
+    preferred = os.getenv("DERIV_STEP_NAME", "").strip().casefold()
     if preferred:
-        for name, symbol in candidates:
-            if preferred == symbol.lower() or preferred in name.lower():
-                return symbol
+        preferred_matches = [
+            (name, symbol) for name, symbol in candidates
+            if preferred == symbol.casefold() or preferred in name.casefold()
+        ]
+        if len(preferred_matches) == 1:
+            return preferred_matches[0][1]
+        if len(preferred_matches) > 1:
+            raise RuntimeError(
+                "AMBIGUOUS_STEP_INDEX_PREFERENCE: DERIV_STEP_NAME matches "
+                f"multiple active symbols: {[symbol for _, symbol in preferred_matches]}"
+            )
+
+    if len(candidates) != 1:
+        raise RuntimeError(
+            "AMBIGUOUS_STEP_INDEX_SYMBOL: AUTO requires exactly one active "
+            f"Step Index candidate or one unique DERIV_STEP_NAME preference; "
+            f"matches={[symbol for _, symbol in candidates]}"
+        )
     return candidates[0][1]
 
 
