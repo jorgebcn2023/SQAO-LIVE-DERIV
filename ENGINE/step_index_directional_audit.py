@@ -71,21 +71,23 @@ def main():
     m5,m15,h1=frames["M5"],frames["M15"],frames["H1"]
     candidates={}
     for name in ("rsi_reversal","breakout20_mtf","ema_pullback_mtf"):
-        c=evaluate_strategy(name,m5,m15,h1,round_trip_cost_price=cost)
-        trades=c["trades"]
-        candidates[name]={
-          "overall":c["oos_net"],
-          "directions":{
-            "BUY":directional_metrics([t for t in trades if t.get("sample")=="out_of_sample"],"LONG",cost),
-            "SELL":directional_metrics([t for t in trades if t.get("sample")=="out_of_sample"],"SHORT",cost)
-          },
-          "stability":{
-            "BUY":subperiod_metrics([t for t in trades if t.get("sample")=="out_of_sample"],"LONG",cost),
-            "SELL":subperiod_metrics([t for t in trades if t.get("sample")=="out_of_sample"],"SHORT",cost)
-          },
-          "rule_parameters":c["parameters"],
-          "trade_count_oos":c["oos_n"]
-        }
+        sides={}
+        for label, side_filter in (("BUY","LONG"),("SELL","SHORT")):
+            result=evaluate_strategy(name,m5,m15,h1,round_trip_cost_price=cost,side_filter=side_filter)
+            oos=[t for t in result["trades"] if t.get("sample")=="out_of_sample"]
+            sides[label]={
+                "train_n":result["train_n"],
+                "oos_n":result["oos_n"],
+                "gross":result["oos_gross"],
+                "net":result["oos_net"] if cost is not None else None,
+                "wilson_95_net":[result["oos_net"]["wilson_95_low"],result["oos_net"]["wilson_95_high"]] if cost is not None else None,
+                "performance_basis":"NET_AFTER_CONFIGURED_PRICE_COST" if cost is not None else "GROSS_COSTS_NOT_CONFIGURED",
+                "stability":subperiod_metrics(oos,side_filter,cost),
+                "trade_trace":oos
+            }
+        candidates[name]={"directions":sides,"rule_parameters":{
+            "train_fraction":0.70,"horizon_m5_bars":5,"target_R":1.5,"stop_ATR_multiple":1.2,
+            "round_trip_cost_price":cost}}
     # The most recent current directional state is reported separately from historical
     # side performance; no quote or live trigger is inferred from a backtest.
     report={
@@ -96,7 +98,7 @@ def main():
       "strategy_results":candidates,
       "cost_configuration":{"round_trip_cost_price_units":cost,
         "commission_and_slippage_independently_verified":False,
-        "net_results_allowed":False if cost is not None else False,
+        "net_results_allowed":False,
         "note":"Configured all-in quote-price cost is still a parameter unless broker commission/slippage evidence is separately verified."},
       "current_signal":{
         "direction":None,"decision":"NO_TRADE",
@@ -112,10 +114,9 @@ def main():
     for name,obj in candidates.items():
       for side in ("BUY","SELL"):
         x=obj["directions"][side]
-        st=x["gross"] if x["net"] is None else x["net"]
-        rows.append({"strategy":name,"direction":side,"n":x["n"],"win_rate":st["win_rate"],
-          "wilson_low":x["wilson_95_net"][0] if x["wilson_95_net"] else st["wilson_95_low"],
-          "wilson_high":x["wilson_95_net"][1] if x["wilson_95_net"] else st["wilson_95_high"],
+        st=x["net"] if x["net"] is not None else x["gross"]
+        rows.append({"strategy":name,"direction":side,"n":x["oos_n"],"win_rate":st["win_rate"],
+          "wilson_low":st["wilson_95_low"],"wilson_high":st["wilson_95_high"],
           "expectancy_r":st["expectancy_r"],"profit_factor":st["profit_factor"],
           "max_drawdown_r":st["max_drawdown_r"],"basis":x["performance_basis"]})
     try:
