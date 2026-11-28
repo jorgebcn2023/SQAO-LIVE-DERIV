@@ -102,8 +102,11 @@ def evaluate_strategy(
     name: str, m5: list[dict[str, Any]], m15: list[dict[str, Any]], h1: list[dict[str, Any]],
     *, train_fraction: float = 0.70, horizon: int = 5, rr: float = 1.5,
     atr_mult: float = 1.2, round_trip_cost_price: float | None = None,
+    side_filter: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate one fixed rule with next-bar open entry and conservative stop-first ties."""
+    if side_filter not in (None, "LONG", "SHORT"):
+        raise ValueError("side_filter must be LONG, SHORT, or None")
     if not 0.5 < train_fraction < 0.95:
         raise ValueError("train_fraction must be between 0.5 and 0.95")
     if len(m5) < 100:
@@ -120,7 +123,7 @@ def evaluate_strategy(
         if i < next_allowed:
             continue
         direction = _signal(name, i, m5, closes, e10, e20, rsis)
-        if direction is None:
+        if direction is None or (side_filter is not None and direction != side_filter):
             continue
         decision_epoch = int(m5[i]["epoch"]) + GRANULARITY["M5"]
         if name != "rsi_reversal":
