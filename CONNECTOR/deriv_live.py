@@ -262,15 +262,14 @@ async def run():
             # Reset the aggregator after reconnect so candles from a previous
             # socket session cannot be emitted into the new session.
             aggregator = CandleAggregator()
-            async with websockets.connect(PUBLIC_WS, ping_interval=20, ping_timeout=20, close_timeout=10) as ws:
+            async with websockets.connect(
+                PUBLIC_WS, ping_interval=20, ping_timeout=20, close_timeout=10
+            ) as ws:
                 if symbol.upper() == "AUTO":
                     symbol = await autodetect_symbol(ws)
                     print(f"AUTO_SYMBOL={symbol}", flush=True)
 
                 forming_candles = await seed_history(ws, symbol, output, history_count)
-                # Restore every still-forming bucket before consuming ticks.
-                # This prevents a restart from waiting until the next H1/H4/D1
-                # boundary before the latest closed candle reaches disk.
                 aggregator.current.update(forming_candles)
                 run_analysis(output)
 
@@ -280,37 +279,43 @@ async def run():
                 keepalive_task = asyncio.create_task(deriv_application_keepalive(ws, interval=30))
                 try:
                     async for raw in ws:
-                    msg = json.loads(raw)
-                    if msg.get("error"):
-                        error = msg["error"]
-                        raise RuntimeError(error.get("message", str(error)))
-                    if msg.get("msg_type") != "tick":
-                        continue
+                        msg = json.loads(raw)
+                        if msg.get("error"):
+                            error = msg["error"]
+                            raise RuntimeError(error.get("message", str(error)))
+                        if msg.get("msg_type") != "tick":
+                            continue
 
-                    tick = msg["tick"]
-                    epoch = int(tick["epoch"])
-                    price = float(tick["quote"])
+                        tick = msg["tick"]
+                        epoch = int(tick["epoch"])
+                        price = float(tick["quote"])
 
-                    with (output / "ticks.ndjson").open("a", encoding="utf-8") as f:
-                        f.write(json.dumps({"timestamp": epoch, "price": price, "symbol": symbol}) + "\n")
+                        with (output / "ticks.ndjson").open("a", encoding="utf-8") as f:
+                            f.write(json.dumps({
+                                "timestamp": epoch,
+                                "price": price,
+                                "symbol": symbol,
+                            }) + "\\n")
 
-                    emitted = aggregator.update(epoch, price)
-                    for candle in emitted:
-                        path = output / f"ohlc_{candle.timeframe}.csv"
-                        with path.open("a", encoding="utf-8") as f:
-                            f.write(
-                                f"{candle.timestamp},{candle.open},{candle.high},"
-                                f"{candle.low},{candle.close},{candle.timeframe}\n"
-                            )
-                    # Persist every timeframe that closed on this tick before
-                    # reading the files for analysis (M5/M15/H1/D1 can close
-                    # on the same tick as M1).
-                    if any(candle.timeframe == "M1" for candle in emitted):
-                        current_m1 = aggregator.current.get(1)
-                        next_open = None
-                        if current_m1 is not None:
-                            next_open = {"epoch": current_m1.timestamp, "open": current_m1.open}
-                        run_analysis(output, next_open=next_open)
+                        emitted = aggregator.update(epoch, price)
+                        for candle in emitted:
+                            path = output / f"ohlc_{candle.timeframe}.csv"
+                            with path.open("a", encoding="utf-8") as f:
+                                f.write(
+                                    f"{candle.timestamp},{candle.open},{candle.high},"
+                                    f"{candle.low},{candle.close},{candle.timeframe}\\n"
+                                )
+
+                        # Persist all timeframe closes before running analysis.
+                        if any(candle.timeframe == "M1" for candle in emitted):
+                            current_m1 = aggregator.current.get(1)
+                            next_open = None
+                            if current_m1 is not None:
+                                next_open = {
+                                    "epoch": current_m1.timestamp,
+                                    "open": current_m1.open,
+                                }
+                            run_analysis(output, next_open=next_open)
 
                         print(
                             datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(),
@@ -321,16 +326,24 @@ async def run():
                     keepalive_task.cancel()
                     await asyncio.gather(keepalive_task, return_exceptions=True)
                     session_seconds = asyncio.get_running_loop().time() - session_started
-                    print(f"DERIV_SESSION_CLOSED duration_seconds={session_seconds:.1f}", flush=True)
+                    print(
+                        f"DERIV_SESSION_CLOSED duration_seconds={session_seconds:.1f}",
+                        flush=True,
+                    )
+                    # Reset backoff only after a genuinely stable session.
                     if session_seconds >= 300:
                         reconnect_delay = 1
+
                 raise ConnectionError("Deriv WebSocket stream ended")
         except KeyboardInterrupt:
             return
         except Exception as exc:
             jitter = random.uniform(0, min(1.0, reconnect_delay * 0.2))
             wait_seconds = reconnect_delay + jitter
-            print(f"CONNECTOR_ERROR: {exc}; reconnecting_in={wait_seconds:.1f}s", flush=True)
+            print(
+                f"CONNECTOR_ERROR: {exc}; reconnecting_in={wait_seconds:.1f}s",
+                flush=True,
+            )
             await asyncio.sleep(wait_seconds)
             reconnect_delay = min(reconnect_delay * 2, 60)
 
