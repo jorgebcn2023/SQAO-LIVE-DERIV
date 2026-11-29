@@ -94,7 +94,23 @@ def _candle_quality(rows: list[dict], seconds: int) -> dict:
         "misaligned_epochs": misaligned,
         "invalid_ohlc": invalid_ohlc,
         "gaps": gaps,
-        "strict_integrity_pass": duplicates == 0 and misaligned == 0 and invalid_ohlc == 0,
+        "strict_integrity_pass": (
+            len(epochs) > 1
+            and duplicates == 0
+            and misaligned == 0
+            and invalid_ohlc == 0
+            and gaps == 0
+        ),
+        "integrity_reason": (
+            "PASS"
+            if len(epochs) > 1 and duplicates == 0 and misaligned == 0
+            and invalid_ohlc == 0 and gaps == 0
+            else "EMPTY_OR_SINGLE_CANDLE" if len(epochs) <= 1
+            else "DUPLICATE_EPOCHS" if duplicates
+            else "MISALIGNED_EPOCHS" if misaligned
+            else "INVALID_OHLC" if invalid_ohlc
+            else "MISSING_CANDLE_GAPS"
+        ),
     }
 
 
