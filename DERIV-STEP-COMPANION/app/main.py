@@ -54,7 +54,7 @@ async def health():
 
 
 def _normalise_name(value: str) -> str:
-    return re.sub(r"\\s+", " ", str(value or "").strip()).casefold()
+    return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
 
 
 def _resolve_standard_step_symbol(symbols: list[dict]) -> dict:
