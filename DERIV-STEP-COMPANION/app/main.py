@@ -62,7 +62,7 @@ def _resolve_standard_step_symbol(symbols: list[dict]) -> dict:
     exact = [
         item for item in symbols
         if item.get("market") == "synthetic_index"
-        and _normalise_name(item.get("name", "")) == "step index"
+        and _normalise_name(item.get("name", "")) in {"step index", "step index 100"}
     ]
     unique = {item["symbol"]: item for item in exact if item.get("symbol")}
     if len(unique) == 1:
