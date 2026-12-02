@@ -1,0 +1,51 @@
+name: SQAO Deriv stpRNG historical CSV export (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Completed candles per timeframe (max 500)"
+        required: true
+        default: "500"
+      symbol:
+        description: "Exact Deriv symbol code"
+        required: true
+        default: "stpRNG"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sqao-deriv-history-readonly
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install read-only WebSocket client
+        run: python -m pip install "websocket-client>=1.8,<2"
+
+      - name: Extract Deriv public OHLC candles
+        env:
+          DERIV_SYMBOL: ${{ inputs.symbol }}
+          SQAO_HISTORY_COUNT: ${{ inputs.count }}
+        run: python SCRIPTS/export_deriv_history.py
+
+      - name: Upload CSV and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqao-deriv-${{ inputs.symbol }}-ohlc-${{ github.run_number }}
+          path: DATA/deriv_history/
+          if-no-files-found: warn
+          retention-days: 30
