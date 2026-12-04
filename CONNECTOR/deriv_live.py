@@ -1,7 +1,7 @@
 """READ-ONLY Deriv market-data connector for SQAO.
 
 Autodetects a Step Index, seeds completed M1/M5/M15/H1/D1 candles,
-streams ticks, maintains all five live timeframes, and writes a fresh
+streams ticks, maintains all six live timeframes, and writes a fresh
 analysis snapshot after each completed M1 candle.
 
 No trading/account calls are present.
@@ -95,14 +95,36 @@ async def autodetect_symbol(ws):
         text = f"{name} {symbol}".lower()
         if "step index" in text:
             candidates.append((name, symbol))
+    # Deduplicate provider rows by exact symbol identifier before resolving.
+    unique = {}
+    for name, symbol in candidates:
+        symbol = str(symbol).strip()
+        if symbol:
+            unique.setdefault(symbol.casefold(), (str(name), symbol))
+    candidates = list(unique.values())
     if not candidates:
         raise RuntimeError("No active Step Index symbol found")
 
-    preferred = os.getenv("DERIV_STEP_NAME", "").strip().lower()
+    preferred = os.getenv("DERIV_STEP_NAME", "").strip().casefold()
     if preferred:
-        for name, symbol in candidates:
-            if preferred == symbol.lower() or preferred in name.lower():
-                return symbol
+        preferred_matches = [
+            (name, symbol) for name, symbol in candidates
+            if preferred == symbol.casefold() or preferred in name.casefold()
+        ]
+        if len(preferred_matches) == 1:
+            return preferred_matches[0][1]
+        if len(preferred_matches) > 1:
+            raise RuntimeError(
+                "AMBIGUOUS_STEP_INDEX_PREFERENCE: DERIV_STEP_NAME matches "
+                f"multiple active symbols: {[symbol for _, symbol in preferred_matches]}"
+            )
+
+    if len(candidates) != 1:
+        raise RuntimeError(
+            "AMBIGUOUS_STEP_INDEX_SYMBOL: AUTO requires exactly one active "
+            f"Step Index candidate or one unique DERIV_STEP_NAME preference; "
+            f"matches={[symbol for _, symbol in candidates]}"
+        )
     return candidates[0][1]
 
 
@@ -182,22 +204,33 @@ async def seed_history(ws, symbol: str, output: Path, count: int = 500):
     return forming
 
 
-def load_engine_frames(output: Path):
-    """Load only completed, timestamped candles for the canonical v23 detector."""
+def load_engine_frames(output: Path, now_epoch: int | None = None):
+    """Load validated completed candles for six-TF context and the v23 detector."""
+    import csv
+
+    now = int(now_epoch if now_epoch is not None else datetime.now(timezone.utc).timestamp())
+    granularity = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
     frames = {}
-    for tf in ("M1", "M5", "M15", "H1", "H4"):
+    for tf, seconds in granularity.items():
         path = output / f"ohlc_{tf}.csv"
         rows = {}
         if path.exists():
-            import csv
             with path.open(newline="", encoding="utf-8") as stream:
                 for row in csv.DictReader(stream):
                     try:
                         epoch = int(row["timestamp"])
                         values = {k: float(row[k]) for k in ("open", "high", "low", "close")}
-                        if not all(math.isfinite(v) for v in values.values()):
+                        if epoch < 0 or epoch + seconds > now:
                             continue
-                        rows[epoch] = {"epoch": epoch, **values}
+                        if not all(math.isfinite(v) and v > 0 for v in values.values()):
+                            continue
+                        if values["high"] < max(values["open"], values["close"], values["low"]):
+                            continue
+                        if values["low"] > min(values["open"], values["close"], values["high"]):
+                            continue
+                        # A duplicate epoch is not allowed to overwrite a previously
+                        # accepted candle silently; retain the first valid record.
+                        rows.setdefault(epoch, {"epoch": epoch, **values})
                     except (KeyError, TypeError, ValueError, OverflowError):
                         continue
         frames[tf] = [rows[k] for k in sorted(rows)]
@@ -205,16 +238,22 @@ def load_engine_frames(output: Path):
 
 
 def run_analysis(output: Path, next_open=None):
-    """Use the same v23 detector as research; fail closed without verified costs."""
+    """Use v23 on its five supported frames; retain D1 as validated context."""
     try:
         from ENGINE.step_index_scalping_v23 import TF, detect, synchronize_frames
 
         frames = load_engine_frames(output)
-        if not frames["M1"]:
+        detector_frames = {tf: frames[tf] for tf in TF}
+        required_context = int(os.getenv("SQAO_HISTORY_CANDLES", "500"))
+        context_data_counts = {tf: len(rows) for tf, rows in frames.items()}
+        context_complete = all(count >= required_context for count in context_data_counts.values())
+        if not detector_frames["M1"]:
             result = {"decision": "NO_TRADE", "state": "INSUFFICIENT_DATA"}
+            aligned = {tf: [] for tf in TF}
+            decision_epoch = None
         else:
-            decision_epoch = int(frames["M1"][-1]["epoch"]) + TF["M1"]
-            aligned = synchronize_frames(frames, decision_epoch)
+            decision_epoch = int(detector_frames["M1"][-1]["epoch"]) + TF["M1"]
+            aligned = synchronize_frames(detector_frames, decision_epoch)
             setup = detect(aligned, next_open=next_open)
             result = {
                 "decision": "NO_TRADE",
@@ -224,16 +263,35 @@ def run_analysis(output: Path, next_open=None):
                 "cost_gate": "BLOCKED_MISSING_VERIFIABLE_ALL_IN_COST",
                 "read_only": True,
                 "decision_epoch": decision_epoch,
-                "data_counts": {tf: len(rows) for tf, rows in aligned.items()},
-                "latest_closed": {tf: rows[-1] if rows else None for tf, rows in aligned.items()},
             }
+        result.update({
+            "read_only": True,
+            "research_only": True,
+            "paper_only": True,
+            "execution_eligible": False,
+            "decision": "NO_TRADE",
+            "context_timeframes": ["D1", "H4", "H1", "M15", "M5", "M1"],
+            "context_data_counts": context_data_counts,
+            "context_required_count": required_context,
+            "context_complete": context_complete,
+            "data_counts": {tf: len(rows) for tf, rows in aligned.items()},
+            "latest_closed": {tf: rows[-1] if rows else None for tf, rows in frames.items()},
+        })
+        if not context_complete:
+            result["context_gate"] = "BLOCKED_INCOMPLETE_SIX_TIMEFRAME_HISTORY"
+        else:
+            result["context_gate"] = "PASS"
         result["generated_at_utc"] = datetime.now(timezone.utc).isoformat()
         tmp = output / "live_analysis.json.tmp"
         target = output / "live_analysis.json"
         with tmp.open("w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2, allow_nan=False)
         tmp.replace(target)
-        print(f"ANALYSIS_UPDATED decision=NO_TRADE state={result.get('state')}", flush=True)
+        print(
+            f"ANALYSIS_UPDATED decision=NO_TRADE state={result.get('state')} "
+            f"context_complete={context_complete} counts={context_data_counts}",
+            flush=True,
+        )
     except Exception as exc:
         print(f"ANALYSIS_ERROR: {exc}", flush=True)
 
