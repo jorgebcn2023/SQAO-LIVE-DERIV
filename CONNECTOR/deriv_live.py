@@ -98,11 +98,37 @@ async def autodetect_symbol(ws):
     if not candidates:
         raise RuntimeError("No active Step Index symbol found")
 
-    preferred = os.getenv("DERIV_STEP_NAME", "").strip().lower()
+    # Resolve conservatively: never select the first candidate when AUTO
+    # returns multiple active Step Index instruments.
+    unique: dict[str, tuple[str, str]] = {}
+    for name, candidate_symbol in candidates:
+        candidate_symbol = str(candidate_symbol).strip()
+        if candidate_symbol:
+            unique.setdefault(candidate_symbol.casefold(), (str(name), candidate_symbol))
+    candidates = list(unique.values())
+
+    preferred = os.getenv("DERIV_STEP_NAME", "").strip().casefold()
     if preferred:
-        for name, symbol in candidates:
-            if preferred == symbol.lower() or preferred in name.lower():
-                return symbol
+        matches = [
+            (name, candidate_symbol)
+            for name, candidate_symbol in candidates
+            if preferred == candidate_symbol.casefold()
+            or preferred in name.casefold()
+        ]
+        if len(matches) == 1:
+            return matches[0][1]
+        if len(matches) > 1:
+            raise RuntimeError(
+                "AMBIGUOUS_STEP_INDEX_PREFERENCE: DERIV_STEP_NAME matches "
+                + ", ".join(item[1] for item in matches)
+            )
+
+    if len(candidates) != 1:
+        raise RuntimeError(
+            "AMBIGUOUS_STEP_INDEX_SYMBOL: AUTO requires exactly one active "
+            "Step Index candidate or one unique DERIV_STEP_NAME preference; "
+            "matches=" + ", ".join(item[1] for item in candidates)
+        )
     return candidates[0][1]
 
 

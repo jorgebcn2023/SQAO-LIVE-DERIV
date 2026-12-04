@@ -32,8 +32,62 @@ async def health():
 
 @app.get('/api/symbols')
 async def symbols():
-    try: return {'symbols': await app.state.deriv.step_symbols()}
-    except Exception as exc: raise HTTPException(502, f'Deriv API error: {exc}')
+    try:
+        items = await app.state.deriv.step_symbols()
+        return {'symbols': items, 'count': len(items), 'source': 'DERIV_PUBLIC_API',
+                'mode': 'READ_ONLY / RESEARCH_ONLY', 'execution_eligible': False}
+    except Exception as exc:
+        raise HTTPException(502, f'Deriv API error: {exc}')
+
+
+@app.get('/api/step/resolve')
+async def resolve_step_symbol(preferred: str | None = None):
+    """Resolve one Step Index instrument; fail closed on ambiguity."""
+    try:
+        items = await app.state.deriv.step_symbols()
+        unique = {}
+        for item in items:
+            symbol = str(item.get('symbol', '')).strip()
+            if symbol:
+                unique.setdefault(symbol.casefold(), item)
+        candidates = list(unique.values())
+        if preferred:
+            term = preferred.strip().casefold()
+            matches = [x for x in candidates
+                       if term == str(x.get('symbol', '')).casefold()
+                       or term in str(x.get('name', '')).casefold()]
+            if len(matches) == 1:
+                selected = matches[0]
+            elif len(matches) > 1:
+                raise HTTPException(409, {'code': 'AMBIGUOUS_STEP_INDEX_PREFERENCE',
+                                          'matches': [x['symbol'] for x in matches]})
+            else:
+                raise HTTPException(404, {'code': 'STEP_INDEX_PREFERENCE_NOT_FOUND',
+                                          'preferred': preferred})
+        elif len(candidates) == 1:
+            selected = candidates[0]
+        elif not candidates:
+            raise HTTPException(404, {'code': 'NO_ACTIVE_STEP_INDEX'})
+        else:
+            raise HTTPException(409, {'code': 'AMBIGUOUS_STEP_INDEX_SYMBOL',
+                                      'matches': [x['symbol'] for x in candidates]})
+        return {'symbol': selected['symbol'], 'name': selected.get('name'),
+                'candidate_count': len(candidates), 'source': 'DERIV_PUBLIC_API',
+                'mode': 'READ_ONLY / RESEARCH_ONLY', 'execution_eligible': False}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f'Deriv API error: {exc}')
+
+
+@app.get('/api/step/mtf')
+async def step_mtf(preferred: str | None = None, count: int = 500):
+    """MTF snapshot for a uniquely resolved Step Index symbol."""
+    if not 200 <= count <= MAX_COUNT:
+        raise HTTPException(400, 'count debe estar entre 200 y 1000')
+    resolution = await resolve_step_symbol(preferred)
+    symbol = resolution['symbol']
+    return await mtf(symbol, count)
 
 async def fetch_closed(symbol, tf, count):
     seconds = TIMEFRAMES[tf]
